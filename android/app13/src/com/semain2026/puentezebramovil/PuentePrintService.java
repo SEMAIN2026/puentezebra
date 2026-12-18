@@ -431,7 +431,7 @@ public class PuentePrintService extends PrintService {
                                 }
                                 impresas++;
                                 flujo.write(EpsonEscpr.inicioPagina(impresas));
-                                int dpi = PrintEngine.imprimirPaginaEscpr(renderer, p, flujo);
+                                int dpi = PrintEngine.imprimirPaginaEscpr(renderer, p, flujo, color);
                                 if (dpi < res.dpi) {
                                     res.dpi = dpi;
                                 }
