@@ -783,7 +783,7 @@ public class MainActivity extends Activity {
         int totalPaginas = renderer.getPageCount();
         for (int p = 0; p < totalPaginas; p++) {
             contar.write(EpsonEscpr.inicioPagina(p + 1));
-            PrintEngine.imprimirPaginaEscpr(renderer, p, contar);
+            PrintEngine.imprimirPaginaEscpr(renderer, p, contar, color);
             contar.write(EpsonEscpr.finPagina(p < totalPaginas - 1));
             contar.flush();
         }
