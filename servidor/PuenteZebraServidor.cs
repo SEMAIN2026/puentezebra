@@ -9,8 +9,11 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
+using System.Diagnostics;
+using System.Net.NetworkInformation;
 
-// PuenteZebra SERVIDOR v2.1.1
+// PuenteZebra SERVIDOR v2.2.0 (con icono en bandeja/panel)
 // 9100 etiquetas ZPL -> spooler RAW a la Zebra.
 // 9101 documentos ESC/P-R -> se DECODIFICA la trama a imagen y se imprime
 //      por el controlador de Windows de la Epson. (Antes se mandaba el
@@ -20,13 +23,18 @@ using System.Threading;
 // 9181 túnel QZ Tray -> 127.0.0.1:8181.
 class PuenteZebraServidor
 {
-    const string Version = "2.1.1";
+    const string Version = "2.2.0";
     const string ImpresoraEtiquetas = "ZDesigner ZD220-203dpi ZPL";
     const string ImpresoraDocumentos = "L3250 Series(Red)";
     static readonly string LogDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PuenteZebra");
     static readonly object LogLock = new object();
     static readonly object PrintLock = new object();
+    internal static event Action<string> NuevoLog;
+    internal static string RutaLog { get { return Path.Combine(LogDir, "log-SERVIDOR.txt"); } }
+    internal static string NombreEtiquetas { get { return ImpresoraEtiquetas; } }
+    internal static string NombreDocumentos { get { return ImpresoraDocumentos; } }
+    internal static string VersionActual { get { return Version; } }
 
     static void Log(string msg)
     {
@@ -38,18 +46,28 @@ class PuenteZebraServidor
                     DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss") + "   " + msg + "\r\n", Encoding.UTF8);
         }
         catch { }
-        Console.WriteLine(msg);
+        try { Console.WriteLine(msg); } catch { }
+        try { var h = NuevoLog; if (h != null) h(DateTime.Now.ToString("HH:mm:ss") + "  " + msg); } catch { }
     }
 
+    static Mutex instanciaUnica;
+
+    [STAThread]
     static void Main(string[] args)
     {
+        bool creada;
+        instanciaUnica = new Mutex(true, "Local\\PuenteZebraServidor", out creada);
+        if (!creada) return; // ya hay un servidor corriendo (con su tray)
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         Log("---- sesión iniciada " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss") + " ----");
         Log("PuenteZebra v" + Version + " (SERVIDOR) iniciado");
-        new Thread(() => Escuchar(9100, "etiqueta")).Start();
-        new Thread(() => Escuchar(9101, "documento")).Start();
-        new Thread(TunelQz).Start();
+        new Thread(() => Escuchar(9100, "etiqueta")) { IsBackground = true }.Start();
+        new Thread(() => Escuchar(9101, "documento")) { IsBackground = true }.Start();
+        new Thread(TunelQz) { IsBackground = true }.Start();
         Log("Escuchando en los puertos 9100 (etiquetas), 9101 (documentos) y 9181 (QZ Tray) — listo para la red");
-        Thread.Sleep(Timeout.Infinite);
+        // Sin ventana al arrancar: solo icono en la bandeja del sistema.
+        Application.Run(new TrayPuenteZebra());
     }
 
     static void Escuchar(int puerto, string tipo)
@@ -59,7 +77,7 @@ class PuenteZebraServidor
         while (true)
         {
             TcpClient cliente = listener.AcceptTcpClient();
-            new Thread(() => Atender(cliente, puerto, tipo)).Start();
+            new Thread(() => Atender(cliente, puerto, tipo)) { IsBackground = true }.Start();
         }
     }
 
@@ -377,5 +395,223 @@ class PuenteZebraServidor
             while ((n = de.Read(buf, 0, buf.Length)) > 0) { a.Write(buf, 0, n); a.Flush(); }
         }
         catch { }
+    }
+}
+
+// ---------------- bandeja del sistema (tray) + panel ----------------
+class TrayPuenteZebra : ApplicationContext
+{
+    readonly NotifyIcon icono;
+    Form panel;
+    TextBox txtLog;
+    Label lblEstado;
+    bool saliendo;
+
+    public TrayPuenteZebra()
+    {
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Abrir panel", null, (s, e) => AbrirPanel());
+        menu.Items.Add("Estado de puertos e impresoras", null, (s, e) =>
+        {
+            AbrirPanel();
+            icono.ShowBalloonTip(4000, "PuenteZebra", ResumenEstado(), ToolTipIcon.Info);
+        });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Reiniciar servidor", null, (s, e) => Reiniciar());
+        menu.Items.Add("Salir", null, (s, e) => Salir());
+
+        icono = new NotifyIcon
+        {
+            Icon = CrearIcono(),
+            Text = "PuenteZebra v" + PuenteZebraServidor.VersionActual + " — etiquetas 9100 · documentos 9101",
+            Visible = true,
+            ContextMenuStrip = menu
+        };
+        icono.DoubleClick += (s, e) => AbrirPanel();
+        PuenteZebraServidor.NuevoLog += linea =>
+        {
+            try
+            {
+                if (panel != null && panel.IsHandleCreated && !panel.IsDisposed)
+                    panel.BeginInvoke(new Action(() =>
+                    {
+                        if (txtLog != null && !txtLog.IsDisposed)
+                        {
+                            txtLog.AppendText(linea + "\r\n");
+                            if (txtLog.TextLength > 60000)
+                                txtLog.Text = txtLog.Text.Substring(txtLog.TextLength - 40000);
+                            txtLog.SelectionStart = txtLog.TextLength;
+                            txtLog.ScrollToCaret();
+                        }
+                    }));
+            }
+            catch { }
+        };
+        icono.ShowBalloonTip(3000, "PuenteZebra activo",
+            "Etiquetas (9100) y documentos (9101) listos. Doble clic en el icono para abrir el panel.",
+            ToolTipIcon.Info);
+    }
+
+    static Icon CrearIcono()
+    {
+        using (var bmp = new Bitmap(32, 32))
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.Transparent);
+            using (var brocha = new SolidBrush(Color.FromArgb(21, 101, 192)))
+                g.FillEllipse(brocha, 1, 1, 30, 30);
+            using (var f = new Font("Arial", 11, FontStyle.Bold))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString("PZ", f, Brushes.White, new RectangleF(0, 0, 32, 32), sf);
+            return Icon.FromHandle(bmp.GetHicon());
+        }
+    }
+
+    static bool PuertoEscuchando(int puerto)
+    {
+        try
+        {
+            foreach (var ep in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
+                if (ep.Port == puerto) return true;
+        }
+        catch { }
+        return false;
+    }
+
+    static bool ImpresoraInstalada(string nombre)
+    {
+        try
+        {
+            foreach (string p in PrinterSettings.InstalledPrinters)
+                if (string.Equals(p, nombre, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        catch { }
+        return false;
+    }
+
+    static string IpsLocales()
+    {
+        var ips = new List<string>();
+        try
+        {
+            foreach (var ip in Dns.GetHostAddresses(Dns.GetHostName()))
+                if (ip.AddressFamily == AddressFamily.InterNetwork) ips.Add(ip.ToString());
+        }
+        catch { }
+        return ips.Count > 0 ? string.Join(", ", ips.ToArray()) : "(sin IP)";
+    }
+
+    string ResumenEstado()
+    {
+        return "9100 etiquetas: " + (PuertoEscuchando(9100) ? "escuchando" : "NO escucha") +
+               " · 9101 documentos: " + (PuertoEscuchando(9101) ? "escuchando" : "NO escucha") +
+               " · 9181 QZ: " + (PuertoEscuchando(9181) ? "escuchando" : "NO escucha");
+    }
+
+    void ActualizarEstado()
+    {
+        if (lblEstado == null) return;
+        lblEstado.Text =
+            "PuenteZebra SERVIDOR v" + PuenteZebraServidor.VersionActual + "\r\n" +
+            "IP de esta PC: " + IpsLocales() + "\r\n" +
+            "Puerto 9100 (etiquetas):  " + (PuertoEscuchando(9100) ? "escuchando ✓" : "NO escucha ✗") + "\r\n" +
+            "Puerto 9101 (documentos): " + (PuertoEscuchando(9101) ? "escuchando ✓" : "NO escucha ✗") + "\r\n" +
+            "Puerto 9181 (QZ Tray):    " + (PuertoEscuchando(9181) ? "escuchando ✓" : "NO escucha ✗") + "\r\n" +
+            "Etiquetas:  " + PuenteZebraServidor.NombreEtiquetas +
+                (ImpresoraInstalada(PuenteZebraServidor.NombreEtiquetas) ? "  ✓" : "  (no encontrada ✗)") + "\r\n" +
+            "Documentos: " + PuenteZebraServidor.NombreDocumentos +
+                (ImpresoraInstalada(PuenteZebraServidor.NombreDocumentos) ? "  ✓" : "  (no encontrada ✗)");
+    }
+
+    void AbrirPanel()
+    {
+        if (panel == null || panel.IsDisposed)
+        {
+            panel = new Form
+            {
+                Text = "PuenteZebra — panel del servidor",
+                Width = 760,
+                Height = 560,
+                StartPosition = FormStartPosition.CenterScreen,
+                Icon = CrearIcono()
+            };
+            lblEstado = new Label { Left = 14, Top = 12, Width = 720, Height = 130, Font = new Font("Consolas", 10) };
+            txtLog = new TextBox
+            {
+                Left = 14, Top = 150, Width = 720, Height = 300,
+                Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+                Font = new Font("Consolas", 9), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom
+            };
+            var btnActualizar = new Button { Text = "Actualizar estado", Left = 14, Top = 462, Width = 160, Height = 34 };
+            btnActualizar.Click += (s, e) => { ActualizarEstado(); CargarLog(); };
+            var btnReiniciar = new Button { Text = "Reiniciar servidor", Left = 186, Top = 462, Width = 160, Height = 34 };
+            btnReiniciar.Click += (s, e) => Reiniciar();
+            var btnCerrar = new Button { Text = "Cerrar panel", Left = 358, Top = 462, Width = 140, Height = 34 };
+            btnCerrar.Click += (s, e) => panel.Hide();
+            var nota = new Label
+            {
+                Left = 14, Top = 502, Width = 720,
+                Text = "Cerrar el panel NO apaga el servidor: sigue en la bandeja. Para apagarlo: clic derecho en el icono → Salir."
+            };
+            panel.Controls.Add(lblEstado);
+            panel.Controls.Add(txtLog);
+            panel.Controls.Add(btnActualizar);
+            panel.Controls.Add(btnReiniciar);
+            panel.Controls.Add(btnCerrar);
+            panel.Controls.Add(nota);
+            panel.FormClosing += (s, e) =>
+            {
+                if (!saliendo) { e.Cancel = true; panel.Hide(); }
+            };
+            var timer = new System.Windows.Forms.Timer { Interval = 5000 };
+            timer.Tick += (s, e) => { if (panel.Visible) ActualizarEstado(); };
+            timer.Start();
+        }
+        ActualizarEstado();
+        CargarLog();
+        panel.Show();
+        if (panel.WindowState == FormWindowState.Minimized) panel.WindowState = FormWindowState.Normal;
+        panel.Activate();
+        panel.BringToFront();
+    }
+
+    void CargarLog()
+    {
+        try
+        {
+            string ruta = PuenteZebraServidor.RutaLog;
+            if (!File.Exists(ruta)) { txtLog.Text = "(sin registro todavía)"; return; }
+            string[] lineas;
+            using (var fs = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var sr = new StreamReader(fs, Encoding.UTF8))
+                lineas = sr.ReadToEnd().Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+            int desde = Math.Max(0, lineas.Length - 200);
+            txtLog.Text = string.Join("\r\n", lineas, desde, lineas.Length - desde);
+            txtLog.SelectionStart = txtLog.TextLength;
+            txtLog.ScrollToCaret();
+        }
+        catch (Exception ex) { txtLog.Text = "No se pudo leer el registro: " + ex.Message; }
+    }
+
+    void Reiniciar()
+    {
+        try
+        {
+            string exe = Application.ExecutablePath;
+            // Espera a que este proceso salga (libera puertos y mutex) y relanza minimizado a tray.
+            Process.Start(new ProcessStartInfo("cmd.exe",
+                "/c timeout /t 2 /nobreak >nul & start \"\" \"" + exe + "\" -minimizado")
+            { CreateNoWindow = true, UseShellExecute = false });
+        }
+        catch { }
+        Salir();
+    }
+
+    void Salir()
+    {
+        saliendo = true;
+        try { icono.Visible = false; icono.Dispose(); } catch { }
+        Application.Exit();
+        Environment.Exit(0);
     }
 }
