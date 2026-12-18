@@ -389,6 +389,7 @@ function PublicView({
         )}
       </section>
       <AndroidSection apk={apk} loading={loading} />
+      <PaquetexpressCard />
       {older.length > 0 && <OlderVersions older={older} />}
       <InstructionsSection />
       <FaqSection />
@@ -1434,6 +1435,70 @@ function FaqSection() {
 
 /* ---------------- Login View ---------------- */
 
+
+/* ---------------- Puente QZ Paquetexpress (candado propio) ---------------- */
+
+function PaquetexpressCard() {
+  const [password, setPassword] = useState("");
+  const [downloading, setDownloading] = useState(false);
+  const download = async () => {
+    if (!password) { toast.error("Introduce la contraseña de este código"); return; }
+    setDownloading(true);
+    try {
+      const res = await fetch("/api/download-paquetexpress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      if (!res.ok) { toast.error("Contraseña incorrecta"); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "PuenteZebra_QZ_Paquetexpress.bat";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Archivo descargado");
+    } catch {
+      toast.error("No se pudo descargar");
+    } finally {
+      setDownloading(false);
+    }
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-lg">Puente QZ para Paquetexpress</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-sm text-zinc-600">
+          Para imprimir guías de Paquetexpress desde otra computadora:
+          introduce la contraseña de este código, descarga el archivo,
+          córrelo una sola vez como administrador en esa PC (clic derecho
+          → Ejecutar como administrador) y luego imprime en Paquetexpress
+          eligiendo la impresora <b>ZDesigner ZD220-203dpi ZPL</b>.
+        </p>
+        <div className="flex flex-col sm:flex-row gap-2 max-w-md">
+          <Input
+            type="password"
+            inputMode="numeric"
+            placeholder="Contraseña de este código"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") download(); }}
+          />
+          <Button onClick={download} disabled={downloading}>
+            {downloading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Download className="w-4 h-4 mr-2" />}
+            Descargar (.bat)
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function LoginView({ onSuccess }: { onSuccess: () => void }) {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -1586,28 +1651,7 @@ function AdminView({
         </div>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">
-            Puente QZ para Paquetexpress
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-sm text-zinc-600">
-            Para imprimir guías de Paquetexpress desde otra computadora:
-            descarga este archivo, córrelo una sola vez como administrador
-            en esa PC (clic derecho → Ejecutar como administrador) y luego
-            imprime en Paquetexpress eligiendo la impresora{" "}
-            <b>ZDesigner ZD220-203dpi ZPL</b>.
-          </p>
-          <a href="/api/admin/download-paquetexpress" download>
-            <Button>
-              <Download className="w-4 h-4 mr-2" /> Descargar puente QZ
-              para Paquetexpress (.bat)
-            </Button>
-          </a>
-        </CardContent>
-      </Card>
+      <PaquetexpressCard />
 
       <VersionsAdminTable versions={versions} onChanged={onChanged} />
       <ApkVersionsAdminTable
