@@ -1586,6 +1586,29 @@ function AdminView({
         </div>
       </div>
 
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">
+            Puente QZ para Paquetexpress
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-zinc-600">
+            Para imprimir guías de Paquetexpress desde otra computadora:
+            descarga este archivo, córrelo una sola vez como administrador
+            en esa PC (clic derecho → Ejecutar como administrador) y luego
+            imprime en Paquetexpress eligiendo la impresora{" "}
+            <b>ZDesigner ZD220-203dpi ZPL</b>.
+          </p>
+          <a href="/api/admin/download-paquetexpress" download>
+            <Button>
+              <Download className="w-4 h-4 mr-2" /> Descargar puente QZ
+              para Paquetexpress (.bat)
+            </Button>
+          </a>
+        </CardContent>
+      </Card>
+
       <VersionsAdminTable versions={versions} onChanged={onChanged} />
       <ApkVersionsAdminTable
         apkVersions={apkVersions}
