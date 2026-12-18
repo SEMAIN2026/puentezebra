@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-// PuenteZebra SERVIDOR v2.1.0
+// PuenteZebra SERVIDOR v2.1.1
 // 9100 etiquetas ZPL -> spooler RAW a la Zebra.
 // 9101 documentos ESC/P-R -> se DECODIFICA la trama a imagen y se imprime
 //      por el controlador de Windows de la Epson. (Antes se mandaba el
@@ -20,7 +20,7 @@ using System.Threading;
 // 9181 túnel QZ Tray -> 127.0.0.1:8181.
 class PuenteZebraServidor
 {
-    const string Version = "2.1.0";
+    const string Version = "2.1.1";
     const string ImpresoraEtiquetas = "ZDesigner ZD220-203dpi ZPL";
     const string ImpresoraDocumentos = "L3250 Series(Red)";
     static readonly string LogDir = Path.Combine(
@@ -185,19 +185,29 @@ class PuenteZebraServidor
         {
             doc.PrinterSettings.PrinterName = ImpresoraDocumentos;
             doc.DefaultPageSettings.PaperSize = new PaperSize("Letter", 850, 1100);
+            doc.DefaultPageSettings.Landscape = false;
             doc.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0);
             doc.OriginAtMargins = false;
             doc.PrintPage += (s, e) =>
             {
-                // La trama ESC/P-R ya trae margen de 3 mm; se escala a la hoja completa.
-                e.Graphics.DrawImage(bmp, new RectangleF(0, 0, 850f, 1100f));
+                // Carta 8.5x11. La trama ya es el área imprimible (2976x3876,
+                // margen 3 mm): se dibuja DENTRO del área imprimible real del
+                // controlador, ajustada sin recorte y respetando aspecto.
+                // Antes se estiraba a 850x1100 completos y el controlador
+                // recortaba derecha/abajo.
+                RectangleF area = e.PageSettings.PrintableArea; // centésimas de pulgada
+                float escala = Math.Min(area.Width / bmp.Width, area.Height / bmp.Height);
+                float w = bmp.Width * escala, h = bmp.Height * escala;
+                float x = area.X + (area.Width - w) / 2f;
+                float y = area.Y + (area.Height - h) / 2f;
+                e.Graphics.DrawImage(bmp, new RectangleF(x, y, w, h));
                 e.HasMorePages = false;
             };
             doc.Print();
         }
     }
 
-    // Decodifica las líneas dsnd de ESC/P-R a bitmaps en escala de grises.
+    // Decodifica las líneas dsnd de ESC/P-R a bitmaps RGB a color.
     // Formato: ESC 'd' <len LE32 = 7+n> "dsnd" x(BE16) y(BE16) comp(1) n(BE16) datos
     // RLE sobre tripletas RGB: control >= 0x80 -> repite (0xFF-control+2) veces
     // la tripleta siguiente; control < 0x80 -> (control+1) tripletas literales.
