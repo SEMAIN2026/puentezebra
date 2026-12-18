@@ -185,6 +185,53 @@ final class EpsonEscpr {
         salida.write(cmd, 0, cmd.length);
     }
 
+
+    /** Línea RGB real (3 bytes por píxel en rgb, largo = pixeles*3), RLE ESC/P-R. */
+    static void escribirLineaRgb(OutputStream salida, int y, byte[] rgb)
+            throws IOException {
+        final int pixeles = rgb.length / 3;
+        byte[] rle = rleRgb(rgb, pixeles);
+        final boolean comprimido = rle != null;
+        final byte[] datos = comprimido ? rle : rgb;
+        final int n = datos.length;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(24 + n);
+        out.write(0x1B); out.write('d'); out.write(le32(7 + n));
+        out.write(NOMBRE_DATOS); out.write(be16(0)); out.write(be16(y));
+        out.write(comprimido ? 1 : 0); out.write(be16(n)); out.write(datos);
+        byte[] cmd = out.toByteArray();
+        salida.write(cmd, 0, cmd.length);
+    }
+
+    private static boolean mismoRgb(byte[] rgb, int a, int b) {
+        return rgb[a*3] == rgb[b*3] && rgb[a*3+1] == rgb[b*3+1] && rgb[a*3+2] == rgb[b*3+2];
+    }
+
+    private static byte[] rleRgb(byte[] rgb, int pixeles) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(pixeles * 3 / 2 + 16);
+        int src = 0, emitidos = 0;
+        while (src < pixeles) {
+            if (src + 1 < pixeles && mismoRgb(rgb, src, src + 1)) {
+                int rep = 2;
+                while (src + rep < pixeles && rep < 0x81 && mismoRgb(rgb, src, src + rep)) rep++;
+                emitidos += 4;
+                if (emitidos > pixeles * 3) return null;
+                out.write(0xFF - rep + 2);
+                out.write(rgb, src * 3, 3);
+                src += rep;
+            } else {
+                int rep = 1;
+                while (src + rep + 1 < pixeles && rep < 0x80
+                        && !mismoRgb(rgb, src + rep, src + rep + 1)) rep++;
+                emitidos += 1 + rep * 3;
+                if (emitidos > pixeles * 3) return null;
+                out.write(rep - 1);
+                out.write(rgb, src * 3, rep * 3);
+                src += rep;
+            }
+        }
+        return out.toByteArray();
+    }
+
     /**
      * RLE de ESC/P-R sobre grupos de 3 bytes (r,g,b) idénticos:
      * racha → [0xFF − repeticiones + 2] + 3 bytes de dato;
