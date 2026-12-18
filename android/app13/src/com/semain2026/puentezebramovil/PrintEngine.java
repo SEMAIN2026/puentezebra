@@ -145,14 +145,14 @@ public final class PrintEngine {
     /**
      * v1.3.3 — Imprime una página del PDF en la impresora Epson de documentos
      * con ESC/P-R en FLUJO (línea a línea, sin montar el megabyte entero):
-     * renderiza a 360 dpi sobre el área imprimible carta, convierte cada fila
-     * a niveles de gris (0 = negro, 255 = blanco: el L3250 hace el tramado)
+     * renderiza a 360 dpi sobre el área imprimible carta, convierte cada fila a RGB real si color=true (antes siempre gris:
+     * el interruptor solo cambiaba el setq y la imagen salía en grises)
      * y omite las filas totalmente blancas (la y de «dsnd» es absoluta).
      *
      * @return los dpi usados de verdad (360; 180 si hubo que rebajar por memoria)
      */
     public static int imprimirPaginaEscpr(PdfRenderer renderer, int numPagina,
-                                          OutputStream salida) throws IOException {
+                                          OutputStream salida, boolean color) throws IOException {
         final int ancho = EpsonEscpr.ANCHO_IMPRIMIBLE;
         final int alto = EpsonEscpr.ALTO_IMPRIMIBLE;
         PdfRenderer.Page page = renderer.openPage(numPagina);
@@ -176,6 +176,7 @@ public final class PrintEngine {
                 int hm = bmp.getHeight();
                 int[] fila = new int[wm];
                 byte[] grises = new byte[ancho];
+                byte[] rgb = new byte[ancho * 3];
                 for (int y = 0; y < hm; y++) {
                     bmp.getPixels(fila, 0, wm, 0, y, wm, 1);
                     for (int x = 0; x < wm; x++) {
@@ -184,9 +185,18 @@ public final class PrintEngine {
                                 + (c & 255) * 29) >> 8;
                         grises[x * 2] = (byte) gris;
                         grises[x * 2 + 1] = (byte) gris;
+                        for (int k = 0; k < 2; k++) {
+                            int o = (x * 2 + k) * 3;
+                            rgb[o] = (byte) (c >> 16); rgb[o + 1] = (byte) (c >> 8); rgb[o + 2] = (byte) c;
+                        }
                     }
-                    EpsonEscpr.escribirLinea(salida, y * 2, grises);
-                    EpsonEscpr.escribirLinea(salida, y * 2 + 1, grises);
+                    if (color) {
+                        EpsonEscpr.escribirLineaRgb(salida, y * 2, rgb);
+                        EpsonEscpr.escribirLineaRgb(salida, y * 2 + 1, rgb);
+                    } else {
+                        EpsonEscpr.escribirLinea(salida, y * 2, grises);
+                        EpsonEscpr.escribirLinea(salida, y * 2 + 1, grises);
+                    }
                 }
                 return 180;
             }
@@ -194,6 +204,7 @@ public final class PrintEngine {
             int h = bmp.getHeight();
             int[] fila = new int[w];
             byte[] grises = new byte[w];
+            byte[] rgb = new byte[w * 3];
             for (int y = 0; y < h; y++) {
                 bmp.getPixels(fila, 0, w, 0, y, w, 1);
                 boolean blanca = true;
@@ -202,12 +213,16 @@ public final class PrintEngine {
                     int gris = (((c >> 16) & 255) * 77 + ((c >> 8) & 255) * 150
                             + (c & 255) * 29) >> 8;
                     grises[x] = (byte) gris;
-                    if (gris != 255) {
+                    rgb[x * 3] = (byte) (c >> 16);
+                    rgb[x * 3 + 1] = (byte) (c >> 8);
+                    rgb[x * 3 + 2] = (byte) c;
+                    if ((c & 0xFFFFFF) != 0xFFFFFF) {
                         blanca = false;
                     }
                 }
                 if (!blanca) {
-                    EpsonEscpr.escribirLinea(salida, y, grises);
+                    if (color) EpsonEscpr.escribirLineaRgb(salida, y, rgb);
+                    else EpsonEscpr.escribirLinea(salida, y, grises);
                 }
             }
             return 360;
